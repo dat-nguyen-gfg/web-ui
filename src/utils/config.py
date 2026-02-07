@@ -9,6 +9,7 @@ PROVIDER_DISPLAY_NAMES = {
     "unbound": "Unbound AI",
     "ibm": "IBM",
     "grok": "Grok",
+    "vertex_anthropic": "Vertex AI (Anthropic)",
 }
 
 # Predefined model names for common providers
@@ -70,7 +71,7 @@ model_names = {
     ],
     "ibm": ["ibm/granite-vision-3.1-2b-preview", "meta-llama/llama-4-maverick-17b-128e-instruct-fp8",
             "meta-llama/llama-3-2-90b-vision-instruct"],
-    "modelscope":[
+    "modelscope": [
         "Qwen/Qwen2.5-Coder-32B-Instruct",
         "Qwen/Qwen2.5-Coder-14B-Instruct",
         "Qwen/Qwen2.5-Coder-7B-Instruct",
@@ -96,5 +97,8 @@ model_names = {
         "Qwen/Qwen3-30B-A3B",
         "Qwen/Qwen3-32B",
         "Qwen/Qwen3-235B-A22B",
+    ],
+    "vertex_anthropic": [
+        "claude-opus-4-6",
     ],
 }

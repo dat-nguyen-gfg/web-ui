@@ -1,53 +1,17 @@
-from openai import OpenAI
-import pdb
-from langchain_openai import ChatOpenAI
-from langchain_core.globals import get_llm_cache
-from langchain_core.language_models.base import (
-    BaseLanguageModel,
-    LangSmithParams,
-    LanguageModelInput,
-)
 import os
-from langchain_core.load import dumpd, dumps
-from langchain_core.messages import (
-    AIMessage,
-    SystemMessage,
-    AnyMessage,
-    BaseMessage,
-    BaseMessageChunk,
-    HumanMessage,
-    convert_to_messages,
-    message_chunk_to_message,
-)
-from langchain_core.outputs import (
-    ChatGeneration,
-    ChatGenerationChunk,
-    ChatResult,
-    LLMResult,
-    RunInfo,
-)
-from langchain_ollama import ChatOllama
-from langchain_core.output_parsers.base import OutputParserLike
-from langchain_core.runnables import Runnable, RunnableConfig
-from langchain_core.tools import BaseTool
+from typing import Any, Dict, List, Optional
 
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    Callable,
-    Literal,
-    Optional,
-    Union,
-    cast, List,
-)
+from openai import OpenAI
 from langchain_anthropic import ChatAnthropic
-from langchain_mistralai import ChatMistralAI
+from langchain_core.language_models.base import LanguageModelInput
+from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_google_vertexai.model_garden import ChatAnthropicVertex
+from langchain_ibm import ChatWatsonx
+from langchain_mistralai import ChatMistralAI
 from langchain_ollama import ChatOllama
 from langchain_openai import AzureChatOpenAI, ChatOpenAI
-from langchain_ibm import ChatWatsonx
-from langchain_aws import ChatBedrock
-from pydantic import SecretStr
 
 from src.utils import config
 
@@ -149,6 +113,51 @@ class DeepSeekR1ChatOllama(ChatOllama):
         return AIMessage(content=content, reasoning_content=reasoning_content)
 
 
+def _fix_empty_content_ai_messages(
+    messages: List[BaseMessage],
+) -> List[BaseMessage]:
+    """Work around a bug in langchain-google-vertexai <3.1 where
+    _format_message_anthropic returns None for AIMessages with empty
+    string content, even when they carry tool_calls.  Converting the
+    content from '' to [] lets the list-branch of the formatter run,
+    which correctly serialises tool_calls as tool_use blocks.
+
+    Remove this once browser-use upgrades to langchain-core >=1.1
+    and langchain-google-vertexai >=3.1.
+    """
+    fixed: List[BaseMessage] = []
+    for msg in messages:
+        if (
+            isinstance(msg, AIMessage)
+            and msg.tool_calls
+            and isinstance(msg.content, str)
+            and not msg.content.strip()
+        ):
+            msg = msg.model_copy(update={"content": []})
+        fixed.append(msg)
+    return fixed
+
+
+class _ChatAnthropicVertexPatched(ChatAnthropicVertex):
+    """ChatAnthropicVertex with a workaround for the empty-content bug.
+
+    See _fix_empty_content_ai_messages for details.
+    """
+
+    def _format_params(
+        self,
+        *,
+        messages: List[BaseMessage],
+        stop: Optional[List[str]] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        return super()._format_params(
+            messages=_fix_empty_content_ai_messages(messages),
+            stop=stop,
+            **kwargs,
+        )
+
+
 def get_llm_model(provider: str, **kwargs):
     """
     Get LLM model
@@ -156,7 +165,7 @@ def get_llm_model(provider: str, **kwargs):
     :param kwargs:
     :return:
     """
-    if provider not in ["ollama", "bedrock"]:
+    if provider not in ["ollama", "bedrock", "vertex_anthropic"]:
         env_var = f"{provider.upper()}_API_KEY"
         api_key = kwargs.get("api_key", "") or os.getenv(env_var, "")
         if not api_key:
@@ -350,6 +359,17 @@ def get_llm_model(provider: str, **kwargs):
             model_name=kwargs.get("model_name", "Qwen/QwQ-32B"),
             temperature=kwargs.get("temperature", 0.0),
             extra_body = {"enable_thinking": False}
+        )
+    elif provider == "vertex_anthropic":
+        project_id = os.environ.get("ANTHROPIC_VERTEX_PROJECT_ID")
+        region = os.environ.get("CLOUD_ML_REGION", "us-east5")
+
+        return _ChatAnthropicVertexPatched(
+            model_name=kwargs.get("model_name", "claude-opus-4-6"),
+            project=project_id,
+            location=region,
+            max_output_tokens=kwargs.get("num_ctx") or 4096,
+            temperature=kwargs.get("temperature", 0.0),
         )
     else:
         raise ValueError(f"Unsupported provider: {provider}")
